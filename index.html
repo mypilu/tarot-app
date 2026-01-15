@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>AI 交互塔罗牌 - 手势识别版</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #0a0a0a; color: white; font-family: sans-serif; }
+        #ui-layer { position: absolute; top: 20px; left: 20px; z-index: 10; pointer-events: none; }
+        #history { position: absolute; bottom: 20px; right: 20px; width: 200px; background: rgba(0,0,0,0.7); padding: 10px; border-radius: 8px; font-size: 12px; }
+        .status { color: #00ffcc; font-weight: bold; }
+        canvas { display: block; }
+        #guide { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); text-align: center; pointer-events: none; opacity: 0.5; }
+    </style>
+</head>
+<body>
+
+<div id="ui-layer">
+    <h2>塔罗占卜交互系统</h2>
+    <p>状态: <span id="status-text" class="status">正在初始化摄像头...</span></p>
+    <div id="card-info"></div>
+</div>
+
+<div id="guide">
+    掌心相对 = 准备 | 捏合 = 抓取 | 握拳 = 确认销毁
+</div>
+
+<div id="history">
+    <strong>抽取历史:</strong>
+    <ul id="history-list"></ul>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.150.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+<script>
+/** * 核心逻辑实现
+ */
+let scene, camera, renderer, card, particles;
+const historyList = document.getElementById('history-list');
+const statusText = document.getElementById('status-text');
+
+// 1. 初始化 Three.js 场景
+function initScene() {
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    document.body.appendChild(renderer.domElement);
+
+    const light = new THREE.DirectionalLight(0xffffff, 1);
+    light.position.set(0, 5, 10);
+    scene.add(light);
+    scene.add(new THREE.AmbientLight(0x404040));
+
+    // 创建一张卡牌
+    const geometry = new THREE.BoxGeometry(3, 5, 0.1);
+    const material = new THREE.MeshStandardMaterial({ color: 0x3366ff });
+    card = new THREE.Mesh(geometry, material);
+    card.position.z = -5;
+    scene.add(card);
+
+    camera.position.z = 5;
+    animate();
+}
+
+// 2. 灰烬效果（粒子系统）
+function triggerAshEffect() {
+    const particleCount = 500;
+    const geo = new THREE.BufferGeometry();
+    const pos = new Float32Array(particleCount * 3);
+    
+    for(let i=0; i<particleCount*3; i++) pos[i] = (Math.random() - 0.5) * 5;
+    
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const mat = new THREE.PointsMaterial({ color: 0xaaaaaa, size: 0.05, transparent: true });
+    particles = new THREE.Points(geo, mat);
+    particles.position.copy(card.position);
+    scene.add(particles);
+    
+    // 隐藏原卡牌
+    card.visible = false;
+    setTimeout(() => {
+        scene.remove(particles);
+        card.visible = true;
+        card.position.set(0, 0, -5);
+        statusText.innerText = "等待下次抽卡...";
+    }, 2000);
+}
+
+// 3. 手势识别逻辑 (MediaPipe)
+const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+
+hands.onResults((results) => {
+    if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        statusText.innerText = "手势已捕捉";
+        const landmarks = results.multiHandLandmarks[0];
+        
+        // 简单的动作判定逻辑
+        const thumbTip = landmarks[4];
+        const indexTip = landmarks[8];
+        const distance = Math.sqrt(Math.pow(thumbTip.x - indexTip.x, 2) + Math.pow(thumbTip.y - indexTip.y, 2));
+
+        if (distance < 0.05) { // 捏合 PINCH
+            card.position.x = (indexTip.x - 0.5) * 10;
+            card.position.y = -(indexTip.y - 0.5) * 10;
+            card.rotation.y += 0.1;
+        } else if (landmarks[8].y > landmarks[6].y) { // 握拳 FIST 判定
+            triggerAshEffect();
+            const li = document.createElement('li');
+            li.innerText = "抽取：大阿卡纳 - 愚者 (正位)";
+            historyList.appendChild(li);
+        }
+    }
+});
+
+const videoElement = document.createElement('video');
+const cameraDev = new Camera(videoElement, {
+    onFrame: async () => { await hands.send({image: videoElement}); },
+    width: 1280, height: 720
+});
+cameraDev.start();
+
+function animate() {
+    requestAnimationFrame(animate);
+    if (particles) {
+        particles.position.y += 0.02; // 粒子向上漂浮
+        particles.material.opacity -= 0.01;
+    }
+    renderer.render(scene, camera);
+}
+
+initScene();
+window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
