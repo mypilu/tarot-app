@@ -1,163 +1,151 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="UTF-8" />
-<title>Tarot Draw</title>
-<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-<style>
-html,body{
-  margin:0;
-  padding:0;
-  background:#0b0f1a;
-  overflow:hidden;
-  font-family:serif;
-}
-#ui{
-  position:fixed;
-  top:20px;
-  left:20px;
-  color:#fff;
-  letter-spacing:1px;
-}
-#name{
-  font-size:20px;
-}
-#orientation{
-  margin-top:6px;
-  color:#aaa;
-}
-#hint{
-  position:fixed;
-  bottom:24px;
-  width:100%;
-  text-align:center;
-  color:#777;
-  font-size:14px;
-}
-</style>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AI 塔罗占卜 - 手机交互版</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; color: #fff; font-family: sans-serif; }
+        #ui-layer { position: absolute; top: 10px; left: 10px; z-index: 100; pointer-events: none; text-shadow: 1px 1px 2px #000; }
+        /* 增加摄像头小窗预览，方便对准手部 */
+        #input_video { 
+            position: fixed; bottom: 10px; right: 10px; 
+            width: 100px; height: 130px; 
+            border: 2px solid #00ffcc; border-radius: 8px;
+            z-index: 99; transform: scaleX(-1); object-fit: cover;
+        }
+        #status-text { color: #00ffcc; background: rgba(0,0,0,0.5); padding: 2px 5px; }
+        #history { position: absolute; bottom: 10px; left: 10px; width: 150px; font-size: 10px; background: rgba(0,0,0,0.6); max-height: 100px; overflow-y: auto; }
+        canvas { display: block; }
+    </style>
 </head>
 <body>
 
-<div id="ui">
-  <div id="name">等待抽卡</div>
-  <div id="orientation"></div>
+<div id="ui-layer">
+    <h3 style="margin:0">塔罗交互系统</h3>
+    <div>状态: <span id="status-text">请求摄像头中...</span></div>
 </div>
-<div id="hint">点击画面抽取一张塔罗牌</div>
 
-<script src="https://unpkg.com/three@0.158.0/build/three.min.js"></script>
+<video id="input_video" autoplay playsinline></video>
+
+<div id="history"><strong>记录:</strong><ul id="history-list" style="margin:0;padding-left:15px"></ul></div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.150.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
 
 <script>
-/* ---------------- 基础场景 ---------------- */
-const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(0x0b0f1a, 2, 10);
+let scene, camera, renderer, card, particles;
+const statusText = document.getElementById('status-text');
+const historyList = document.getElementById('history-list');
 
-const camera = new THREE.PerspectiveCamera(
-  60, innerWidth/innerHeight, 0.1, 100
-);
-camera.position.z = 3;
+// 1. 初始化 3D 场景
+function init3D() {
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+    document.body.appendChild(renderer.domElement);
 
-const renderer = new THREE.WebGLRenderer({antialias:true});
-renderer.setSize(innerWidth, innerHeight);
-document.body.appendChild(renderer.domElement);
+    const light = new THREE.PointLight(0xffffff, 1, 100);
+    light.position.set(0, 5, 5);
+    scene.add(light);
+    scene.add(new THREE.AmbientLight(0x404040, 2));
 
-scene.add(new THREE.AmbientLight(0xffffff,0.9));
+    const geometry = new THREE.BoxGeometry(3, 4.5, 0.05);
+    const material = new THREE.MeshStandardMaterial({ color: 0x4477ff, emissive: 0x112244 });
+    card = new THREE.Mesh(geometry, material);
+    card.position.z = -5;
+    scene.add(card);
 
-/* ---------------- 塔罗数据 ---------------- */
-let deck = [
-  "The Fool",
-  "The Magician",
-  "The High Priestess",
-  "The Empress",
-  "The Emperor",
-  "The Lovers"
-];
+    camera.position.z = 5;
+    animate();
+}
 
-/* ---------------- 卡牌 ---------------- */
-const geometry = new THREE.PlaneGeometry(1,1.6);
-const material = new THREE.MeshStandardMaterial({
-  color:0xe0e0e0,
-  roughness:0.4,
-  metalness:0.1
+// 2. 灰烬粒子效果
+function triggerAshEffect() {
+    if (particles) scene.remove(particles);
+    const count = 300;
+    const geo = new THREE.BufferGeometry();
+    const pos = new Float32Array(count * 3);
+    for(let i=0; i<count*3; i++) pos[i] = (Math.random() - 0.5) * 4;
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    particles = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0x888888, size: 0.08, transparent: true }));
+    particles.position.copy(card.position);
+    scene.add(particles);
+
+    card.visible = false;
+    setTimeout(() => {
+        scene.remove(particles);
+        card.visible = true;
+        card.position.set(0, 0, -5);
+        card.rotation.set(0,0,0);
+    }, 1500);
+}
+
+// 3. 手势识别核心
+const videoElement = document.getElementById('input_video');
+const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+
+hands.setOptions({
+    maxNumHands: 1,
+    modelComplexity: 0, // 手机端设为0提高速度
+    minDetectionConfidence: 0.5,
+    minTrackingConfidence: 0.5
 });
-const card = new THREE.Mesh(geometry, material);
-scene.add(card);
 
-/* 状态机 */
-let state = "idle"; // idle | flipping | result
-let reversed = false;
-
-/* ---------------- 抽卡逻辑 ---------------- */
-function drawCard(){
-  if(state!=="idle" || deck.length===0) return;
-
-  state = "flipping";
-  reversed = Math.random()<0.5;
-
-  const index = Math.floor(Math.random()*deck.length);
-  const name = deck.splice(index,1)[0];
-
-  document.getElementById("name").innerText = name;
-  document.getElementById("orientation").innerText = reversed?"逆位":"正位";
-
-  let rot = 0;
-  function flip(){
-    rot += 0.12;
-    card.rotation.y = Math.min(rot, Math.PI);
-    if(rot < Math.PI){
-      requestAnimationFrame(flip);
+hands.onResults((results) => {
+    if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        statusText.innerText = "已看到手";
+        const pts = results.multiHandLandmarks[0];
+        
+        // 判定 pinch (捏合): 食指尖(8)和拇指尖(4)的距离
+        const dist = Math.hypot(pts[8].x - pts[4].x, pts[8].y - pts[4].y);
+        
+        if (dist < 0.05) { // 捏合动作
+            statusText.innerText = "抓取卡牌";
+            card.position.x = (pts[8].x - 0.5) * -10; // 镜像处理
+            card.position.y = (0.5 - pts[8].y) * 10;
+            card.rotation.y += 0.1;
+        } 
+        
+        // 判定 fist (握拳): 食指根部高于指尖
+        if (pts[8].y > pts[6].y && pts[12].y > pts[10].y) {
+            statusText.innerText = "确认抽取！";
+            if(card.visible) {
+                triggerAshEffect();
+                const li = document.createElement('li');
+                li.innerText = "抽到: " + (Math.random() > 0.5 ? "【正位】" : "【逆位】") + " 命运之轮";
+                historyList.prepend(li);
+            }
+        }
     } else {
-      card.rotation.z = reversed?Math.PI:0;
-      state = "result";
-
-      // 2 秒后消散并重置
-      setTimeout(dissolve, 2000);
+        statusText.innerText = "请将手放入预览窗";
     }
-  }
-  flip();
-}
+});
 
-/* ---------------- 消散（简化但稳定） ---------------- */
-function dissolve(){
-  let s = 1;
-  function fade(){
-    s -= 0.05;
-    card.scale.set(s,s,s);
-    if(s>0){
-      requestAnimationFrame(fade);
-    } else {
-      resetCard();
+const cam = new Camera(videoElement, {
+    onFrame: async () => { await hands.send({image: videoElement}); },
+    width: 480, height: 640
+});
+cam.start().then(() => statusText.innerText = "摄像头就绪");
+
+function animate() {
+    requestAnimationFrame(animate);
+    if (particles) {
+        particles.position.y += 0.05;
+        particles.material.opacity -= 0.02;
     }
-  }
-  fade();
+    renderer.render(scene, camera);
 }
 
-function resetCard(){
-  card.scale.set(1,1,1);
-  card.rotation.set(0,0,0);
-  document.getElementById("name").innerText = "等待抽卡";
-  document.getElementById("orientation").innerText = "";
-  state = "idle";
-}
-
-/* ---------------- 漂浮动画 ---------------- */
-let t = 0;
-function animate(){
-  requestAnimationFrame(animate);
-  t += 0.01;
-  card.position.y = Math.sin(t)*0.05;
-  renderer.render(scene,camera);
-}
-animate();
-
-/* ---------------- 事件 ---------------- */
-renderer.domElement.addEventListener("click", drawCard);
-
-window.addEventListener("resize",()=>{
-  camera.aspect = innerWidth/innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(innerWidth, innerHeight);
+init3D();
+window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
 });
 </script>
-
 </body>
 </html>
