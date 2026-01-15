@@ -3,18 +3,37 @@
 <head>
 <meta charset="UTF-8" />
 <title>Tarot Draw</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <style>
-  html,body { margin:0; padding:0; background:#0b0f1a; overflow:hidden; }
-  #ui {
-    position:fixed; top:20px; left:20px;
-    color:#fff; font-family:serif;
-    letter-spacing:1px;
-  }
-  #hint {
-    position:fixed; bottom:30px; width:100%;
-    text-align:center; color:#aaa;
-    font-size:14px;
-  }
+html,body{
+  margin:0;
+  padding:0;
+  background:#0b0f1a;
+  overflow:hidden;
+  font-family:serif;
+}
+#ui{
+  position:fixed;
+  top:20px;
+  left:20px;
+  color:#fff;
+  letter-spacing:1px;
+}
+#name{
+  font-size:20px;
+}
+#orientation{
+  margin-top:6px;
+  color:#aaa;
+}
+#hint{
+  position:fixed;
+  bottom:24px;
+  width:100%;
+  text-align:center;
+  color:#777;
+  font-size:14px;
+}
 </style>
 </head>
 <body>
@@ -28,65 +47,100 @@
 <script src="https://unpkg.com/three@0.158.0/build/three.min.js"></script>
 
 <script>
-let scene = new THREE.Scene();
+/* ---------------- 基础场景 ---------------- */
+const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0x0b0f1a, 2, 10);
 
-let camera = new THREE.PerspectiveCamera(60, innerWidth/innerHeight, 0.1, 100);
+const camera = new THREE.PerspectiveCamera(
+  60, innerWidth/innerHeight, 0.1, 100
+);
 camera.position.z = 3;
 
-let renderer = new THREE.WebGLRenderer({antialias:true});
+const renderer = new THREE.WebGLRenderer({antialias:true});
 renderer.setSize(innerWidth, innerHeight);
 document.body.appendChild(renderer.domElement);
 
-// 光
-scene.add(new THREE.AmbientLight(0xffffff,0.8));
+scene.add(new THREE.AmbientLight(0xffffff,0.9));
 
-// 卡牌数据
+/* ---------------- 塔罗数据 ---------------- */
 let deck = [
-  {name:"The Fool"},
-  {name:"The Magician"},
-  {name:"The High Priestess"},
-  {name:"The Empress"}
+  "The Fool",
+  "The Magician",
+  "The High Priestess",
+  "The Empress",
+  "The Emperor",
+  "The Lovers"
 ];
 
-// 卡牌
-let geometry = new THREE.PlaneGeometry(1,1.6);
-let material = new THREE.MeshStandardMaterial({
-  color:0xffffff,
+/* ---------------- 卡牌 ---------------- */
+const geometry = new THREE.PlaneGeometry(1,1.6);
+const material = new THREE.MeshStandardMaterial({
+  color:0xe0e0e0,
   roughness:0.4,
   metalness:0.1
 });
-let card = new THREE.Mesh(geometry, material);
+const card = new THREE.Mesh(geometry, material);
 scene.add(card);
 
-// 漂浮动画
-let t = 0;
+/* 状态机 */
+let state = "idle"; // idle | flipping | result
+let reversed = false;
 
-// 抽卡
+/* ---------------- 抽卡逻辑 ---------------- */
 function drawCard(){
-  if(deck.length===0) return;
-  let index = Math.floor(Math.random()*deck.length);
-  let tarot = deck.splice(index,1)[0];
+  if(state!=="idle" || deck.length===0) return;
 
-  let reversed = Math.random() < 0.5;
-  card.rotation.z = reversed ? Math.PI : 0;
+  state = "flipping";
+  reversed = Math.random()<0.5;
 
-  document.getElementById("name").innerText = tarot.name;
-  document.getElementById("orientation").innerText = reversed ? "逆位" : "正位";
+  const index = Math.floor(Math.random()*deck.length);
+  const name = deck.splice(index,1)[0];
 
-  // 消散效果（简化版）
-  setTimeout(()=>{
-    card.scale.set(0.001,0.001,0.001);
-    setTimeout(()=>{
-      card.scale.set(1,1,1);
-      document.getElementById("name").innerText = "等待抽卡";
-      document.getElementById("orientation").innerText = "";
-    },800);
-  },2000);
+  document.getElementById("name").innerText = name;
+  document.getElementById("orientation").innerText = reversed?"逆位":"正位";
+
+  let rot = 0;
+  function flip(){
+    rot += 0.12;
+    card.rotation.y = Math.min(rot, Math.PI);
+    if(rot < Math.PI){
+      requestAnimationFrame(flip);
+    } else {
+      card.rotation.z = reversed?Math.PI:0;
+      state = "result";
+
+      // 2 秒后消散并重置
+      setTimeout(dissolve, 2000);
+    }
+  }
+  flip();
 }
 
-window.addEventListener("click", drawCard);
+/* ---------------- 消散（简化但稳定） ---------------- */
+function dissolve(){
+  let s = 1;
+  function fade(){
+    s -= 0.05;
+    card.scale.set(s,s,s);
+    if(s>0){
+      requestAnimationFrame(fade);
+    } else {
+      resetCard();
+    }
+  }
+  fade();
+}
 
+function resetCard(){
+  card.scale.set(1,1,1);
+  card.rotation.set(0,0,0);
+  document.getElementById("name").innerText = "等待抽卡";
+  document.getElementById("orientation").innerText = "";
+  state = "idle";
+}
+
+/* ---------------- 漂浮动画 ---------------- */
+let t = 0;
 function animate(){
   requestAnimationFrame(animate);
   t += 0.01;
@@ -95,11 +149,14 @@ function animate(){
 }
 animate();
 
-window.onresize = ()=>{
+/* ---------------- 事件 ---------------- */
+renderer.domElement.addEventListener("click", drawCard);
+
+window.addEventListener("resize",()=>{
   camera.aspect = innerWidth/innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
-};
+});
 </script>
 
 </body>
